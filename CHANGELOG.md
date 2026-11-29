@@ -2,6 +2,15 @@
 
 Every version was tested on the real Siemens PG 710 unless noted.
 
+## v0.9 (2026-11-29)
+- Checks the free space before saving; on a full disk it says how much is needed and leaves the old file untouched
+- "Saving..." in the bottom bar while the drive works
+- Print (File > Print, Ctrl+P): plain text to the printer, wrapped, with page breaks
+- File name in the middle of the top bar; optional clock (Settings)
+- General wording instead of the PG 710 in the program (Screen: LCD (two-tone))
+- Fixed: starting with a path (`EMBER A:\CHAPTER1`) now adds .MD like without a path
+- Tested in DOSBox-X: a nearly full floppy image, printing to a file
+
 ## v0.8 (2026-11-29)
 - Six looks built for two-tone LCDs (Ctrl+L): Paper (default, with side lines, top edge and a light shadow), Blank, Soft, Lines, Ink, C64
 - Settings window in the middle of the screen (Alt+S or File > Settings); the top bar is now File, Edit, Help

@@ -4,7 +4,7 @@ A small DOS writing room. Old on the outside, modern in its files: EmberWriter i
 
 Personal project, built for my own Siemens PG 710 (a 286 laptop with MS-DOS 6.22 and a two-tone LCD) and shared as-is under the MIT licence. Free to use, copy and change.
 
-Version: v0.8 (work in progress, heading for v1.0)
+Version: v0.9 (work in progress, heading for v1.0)
 
 ![EmberWriter in the Paper look](docs/screenshots/paper.png)
 
@@ -31,6 +31,7 @@ Settings are kept in `EMBER.CFG`, next to `EMBER.EXE`.
     Ctrl+S          save
     Ctrl+O          open (file browser)
     Ctrl+N          new file
+    Ctrl+P          print (plain text)
     Ctrl+Q          quit (asks to save first)
     F10, Alt+F/E/H  menus: File, Edit, Help
     Alt+S           settings window (also File > Settings)
@@ -76,8 +77,9 @@ Arrows to choose, Enter to change, Esc to close. Changes are saved at once.
   - *C64*: ink page with a light grey border
 - **Text**: normal (80 columns) or big (40 columns)
 - **Cursor**: blinking (default; big block) or steady (never blinks)
+- **Clock**: off (default) or the time in the top bar
 - **Bold**: plain (default; the `**` shows what's bold) or inverted
-- **Screen**: LCD (default) or colour monitor; see below
+- **Screen**: LCD (two-tone, default) or colour monitor; see below
 - **New files**: .MD (default) or .TXT
 - **Folder**: your writing folder; EmberWriter starts there every time
 - **Autosave**: off, or every 2, 5 or 10 minutes (once the file has a name)
@@ -102,10 +104,16 @@ In Save as, type a name and press Enter, or use the arrows to walk to another fo
 
 ## On screen
 
-- Top bar: the menus (File, Edit, Help) on the left; on the right the file name, with a `*` when there are unsaved changes, and how full the file is (e.g. "23% full", shown inverted past 90%)
+- Top bar: the menus (File, Edit, Help) on the left; the file name in the middle, with a `*` when there are unsaved changes; on the right how full the file is (e.g. "23% full", shown inverted past 90%) and, if switched on, the clock
 - Bottom bar: program and version, word count, words written this session ("+N session"), MARK while F3 mark mode is on, NUM when NumLock is on (then the number pad types digits instead of moving), and the page you're on: "Page 3 of 12"
 - A page is counted as 250 words, the size of a standard manuscript page. It's an estimate: a printed page of your book may hold more or less
 - Questions (save before quitting? replace a file?) and problems (could not save) appear in a box in the middle of the screen
+
+## Saving and printing
+
+- Before saving, EmberWriter checks there's room on the disk. If there isn't, it says so ("3K needed, 1K free") and leaves the file on the disk as it was, so a full floppy never costs you the old version. Your text stays on screen: save it to another disk with Save as
+- "Saving..." shows in the bottom bar while the drive works
+- **Print** (File > Print, Ctrl+P) sends the text to the printer (LPT1/PRN) as plain text: lines wrapped at 65 characters with a small left margin and a new page every 58 lines. Markdown marks like `**` are printed as they are
 
 ![The quit question](docs/screenshots/quit.png)
 
@@ -116,6 +124,7 @@ In Save as, type a name and press Enter, or use the arrows to walk to another fo
 - Undo works in steps: one typed word, one deleted character, or one paste, cut, Enter or replaced selection. The history is kept until you open or start another file
 - `**bold**` and `# headings` keep their Markdown marks on screen (or show inverted, see Settings); the file itself stays plain Markdown
 - Saving to a floppy takes a moment, and typing pauses while the drive works
+- The clock is the PC's own clock: on old machines with a flat clock battery, set it with the DOS commands `TIME` and `DATE`
 - Tabs in a file you open become four spaces
 
 ## Building

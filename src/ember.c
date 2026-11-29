@@ -19,7 +19,7 @@
 #include <direct.h>
 #include <io.h>
 
-#define VERSION   "v0.8"
+#define VERSION   "v0.9"
 #define BUFMAX    60000u        /* one DOS memory segment, ~10,000 words */
 #define MAXLINES  6000
 #define TOPROW    2
@@ -63,6 +63,8 @@ static int  autosave = 0;         /* minutes, 0 = off */
 static int  curstyle = 1;         /* 0 = steady (software, never blinks), 1 = blinking block (default) */
 static int  boldinv = 0;          /* 1 = **bold** and # headings shown inverted */
 static int  screeninv = 0;        /* 1 = colour monitor: swap ink and blank */
+static int  showclock = 0;        /* 1 = time in the top bar */
+static int  lastmin = -1;         /* minute shown, to refresh the clock */
 static unsigned long lastsave = 0;
 static char cfgpath[80] = "EMBER.CFG";
 static int  dirty = 0;
@@ -94,7 +96,7 @@ static const struct look looks[NLOOK] = {
 enum { C_NONE, C_NEW, C_OPEN, C_SAVE, C_SAVEAS, C_QUIT,
        C_SELALL, C_CUT, C_COPY, C_PASTE, C_DELETE,
        C_THEME, C_SIZE, C_FORMAT, C_HELP, C_FOLDER, C_AUTOSAVE, C_CURSOR, C_UNDO, C_ABOUT,
-       C_REDO, C_BOLD, C_SCREEN, C_SETTINGS };
+       C_REDO, C_BOLD, C_SCREEN, C_SETTINGS, C_PRINT, C_CLOCK };
 
 /* ---------------- screen ---------------- */
 
@@ -415,17 +417,27 @@ static void drawline(int i, int row)
 
 static void topbar(void)
 {
-    char nm[32];
+    char nm[32], tm[8];
     int pct = (int)((long)len * 100 / (BUFMAX - 1));
     int full = len > (BUFMAX / 10) * 9;              /* past 90%: shown inverted */
+    struct dostime_t t;
     fillrow(0, aBar);
+    tm[0] = 0;
+    if (showclock) {
+        _dos_gettime(&t);
+        lastmin = t.minute;
+        sprintf(tm, "%02d:%02d", t.hour, t.minute);
+    }
+    sprintf(nm, "%s%s", fname[0] ? fname : "UNTITLED", dirty ? "*" : "");
     if (cols == 80) {
         puts_at(0, 1, " File  Edit  Help ", aBar);
-        sprintf(nm, " %s%s   %d%% full ", fname[0] ? fname : "UNTITLED", dirty ? "*" : "", pct);
-        puts_at(0, cols - 1 - (int)strlen(nm), nm, full ? aPage : aBar);
+        puts_at(0, (cols - (int)strlen(nm)) / 2, nm, aBar);  /* name in the middle */
+        if (tm[0]) puts_at(0, cols - 7, tm, aBar);
+        sprintf(nm, " %d%% full ", pct);
+        puts_at(0, cols - (tm[0] ? 9 : 2) - (int)strlen(nm) + 1, nm, full ? aPage : aBar);
     } else {
         puts_at(0, 0, " File Edit Help ", aBar);
-        sprintf(nm, "%s%s", fname[0] ? fname : "UNTITLED", dirty ? "*" : "");
+        if (tm[0]) puts_at(0, 17, tm, aBar);
         puts_at(0, cols - 1 - (int)strlen(nm), nm, aBar);
     }
 }
@@ -523,6 +535,7 @@ static void help(void)
         "",
         "Ctrl+S  save  Ctrl+O  open",
         "Ctrl+N  new   Ctrl+Q  quit",
+        "Ctrl+P  print",
         "F10, Alt+F/E/H  menus",
         "",
         "Select text:",
@@ -534,7 +547,7 @@ static void help(void)
         "Del, Backspace  delete",
         "Ctrl+arrows  word by word",
         "Home/End  line start/end",
-        " (PG 710: pad 7 and 1)",
+        " (or number pad 7 and 1)",
         "any key: page 2  Esc: close",
         0
     };
@@ -583,6 +596,7 @@ static void loadcfg(void)
         if (!strncmp(line, "theme=", 6))
             theme = (line[6] >= '0' && line[6] < '0' + NLOOK) ? line[6] - '0' : 0;
         if (!strncmp(line, "bold=", 5))   boldinv = line[5] == '1';
+        if (!strncmp(line, "clock=", 6))  showclock = line[6] == '1';
         if (!strncmp(line, "screen=", 7)) screeninv = line[7] == '1';
         if (!strncmp(line, "size=", 5))  big   = line[5] == '1';
         if (!strncmp(line, "type=", 5))  txt   = line[5] == 'T' || line[5] == 't';
@@ -602,8 +616,8 @@ static void savecfg(void)
 {
     FILE *f = fopen(cfgpath, "w");
     if (!f) { strcpy(msg, "Could not save settings"); return; }
-    fprintf(f, "theme=%d\nsize=%d\ntype=%s\nautosave=%d\ncursor=%d\nbold=%d\nscreen=%d\nfolder=%s\n",
-            theme, big, txt ? "TXT" : "MD", autosave, curstyle, boldinv, screeninv, folder);
+    fprintf(f, "theme=%d\nsize=%d\ntype=%s\nautosave=%d\ncursor=%d\nbold=%d\nscreen=%d\nclock=%d\nfolder=%s\n",
+            theme, big, txt ? "TXT" : "MD", autosave, curstyle, boldinv, screeninv, showclock, folder);
     fclose(f);
 }
 
@@ -948,9 +962,36 @@ static int browse(int mode, char *out)
 static int writefile(void)
 {
     FILE *f;
-    unsigned i;
+    unsigned i, drv = 0;
     int ok = 1;
+    unsigned long need = len, cl, have, oldsz = 0;
+    struct diskfree_t df;
+    struct find_t ft;
     dropkey(19);                                  /* repeated Ctrl+S */
+
+    /* check the room first, so a full disk never costs the old file:
+       the file needs len bytes plus a CR per line; the old version's
+       clusters come free when it is replaced */
+    for (i = 0; i < len; i++) if (buf[i] == '\n') need++;
+    if (fpath[0] && fpath[1] == ':') drv = (unsigned)((fpath[0] & 0xDF) - 'A' + 1);
+    if (_dos_getdiskfree(drv, &df) == 0) {
+        cl = (unsigned long)df.sectors_per_cluster * df.bytes_per_sector;
+        if (cl) {
+            if (_dos_findfirst(fpath, _A_NORMAL | _A_RDONLY | _A_ARCH, &ft) == 0) oldsz = ft.size;
+            have = df.avail_clusters + (oldsz + cl - 1) / cl;
+            if ((need + cl - 1) / cl > have) {
+                char l2[40];
+                sprintf(l2, "%luK needed, %luK free", (need + 1023) / 1024,
+                        (unsigned long)df.avail_clusters * cl / 1024);
+                notebox("Not enough space on this disk.", l2);
+                return 0;
+            }
+        }
+    }
+
+    strcpy(msg, "Saving...");
+    loadattrs();
+    statusbar();
     f = fopen(fpath, "wb");
     if (!f) { notebox("Could not save!", "Disk full or write-protected?"); return 0; }
     for (i = 0; i < len && ok; i++) {
@@ -964,6 +1005,38 @@ static int writefile(void)
     lastsave = ticks();
     sprintf(msg, "Saved %s", fpath);
     return 1;
+}
+
+/* print as plain text on the DOS printer (PRN): lines wrapped at 65
+   characters with a small left margin, a new page every 58 lines */
+static void printtext(void)
+{
+    FILE *p;
+    int i, n = 0, ok = 1, oldw = width;
+    unsigned j;
+    if (!len) { strcpy(msg, "Nothing to print yet"); return; }
+    if (ask("Print this file?", "Is the printer on and ready?") != 'y') return;
+    strcpy(msg, "Printing...");
+    loadattrs();
+    statusbar();
+    p = fopen("PRN", "wb");
+    if (!p) { notebox("Printer not ready.", "Is it on and connected?"); return; }
+    width = 65;
+    layout();
+    for (i = 0; i < nlines && ok; i++) {
+        if (fputs("       ", p) == EOF) ok = 0;
+        for (j = ls[i]; j < le[i] && ok; j++)
+            if (fputc(buf[j], p) == EOF) ok = 0;
+        if (ok && fputs("\r\n", p) == EOF) ok = 0;
+        if (ok && ++n == 58) { if (fputc('\f', p) == EOF) ok = 0; n = 0; }
+    }
+    if (ok && n && fputc('\f', p) == EOF) ok = 0;
+    if (fclose(p) != 0) ok = 0;
+    width = oldw;
+    layout();
+    locate();
+    if (!ok) notebox("Printing stopped.", "Is the printer ready?");
+    else strcpy(msg, "Sent to the printer");
 }
 
 static int saveas(void)
@@ -989,18 +1062,20 @@ static void loadfile(const char *path, int cancreate)
     FILE *f;
     unsigned n = 0;
     int c;
-    char nm[80], cwd[80];
+    char nm[80], dir[80], fixed[13];
+    const char *b = basename(path);
 
-    if (strchr(path, '\\') || strchr(path, ':')) strcpy(nm, path);
-    else {
-        char fixed[13];
-        fixname(path, fixed);
-        if (access(fixed, 0) != 0 && !strchr(path, '.')) {   /* no type given: try the other one */
-            txt ^= 1; fixname(path, fixed); txt ^= 1;
-            if (access(fixed, 0) != 0) fixname(path, fixed);
-        }
-        if (!here(cwd, sizeof cwd)) cwd[0] = 0;
-        joinpath(cwd, fixed, nm);
+    /* folder part: from the path itself (A:\BIG) or the current folder (BIG) */
+    if (b != path) { memcpy(dir, path, b - path); dir[b - path] = 0; }
+    else if (!here(dir, sizeof dir)) dir[0] = 0;
+    else if (strlen(dir) > 3) strcat(dir, "\\");
+    /* name part: 8.3, with the default type added when none is given */
+    fixname(b, fixed);
+    sprintf(nm, "%s%s", dir, fixed);
+    if (access(nm, 0) != 0 && !strchr(b, '.')) {   /* no type given: try the other one */
+        txt ^= 1; fixname(b, fixed); txt ^= 1;
+        sprintf(nm, "%s%s", dir, fixed);
+        if (access(nm, 0) != 0) { fixname(b, fixed); sprintf(nm, "%s%s", dir, fixed); }
     }
     f = fopen(nm, "rb");
     if (!f) {
@@ -1226,11 +1301,11 @@ static int isword(char c) { return c != ' ' && c != '\n'; }
 #define NMENU 3
 static const char *menutitle[NMENU] = { "File", "Edit", "Help" };
 static const int   menucmds[NMENU][9] = {
-    { C_NEW, C_OPEN, C_SAVE, C_SAVEAS, C_SETTINGS, C_QUIT, 0 },
+    { C_NEW, C_OPEN, C_SAVE, C_SAVEAS, C_PRINT, C_SETTINGS, C_QUIT, 0 },
     { C_UNDO, C_REDO, C_SELALL, C_CUT, C_COPY, C_PASTE, C_DELETE, 0 },
     { C_HELP, C_ABOUT, 0 }
 };
-static const int setcmds[] = { C_THEME, C_SIZE, C_CURSOR, C_BOLD, C_SCREEN,
+static const int setcmds[] = { C_THEME, C_SIZE, C_CURSOR, C_CLOCK, C_BOLD, C_SCREEN,
                                C_FORMAT, C_FOLDER, C_AUTOSAVE, 0 };
 
 static const char *itemlabel(int cmd, char *tmp)
@@ -1244,11 +1319,15 @@ static const char *itemlabel(int cmd, char *tmp)
     case C_UNDO:   return "Undo           Ctrl+Z";
     case C_REDO:   return "Redo           Ctrl+Y";
     case C_SETTINGS: return "Settings...    Alt+S";
+    case C_PRINT:  return "Print...       Ctrl+P";
+    case C_CLOCK:
+        sprintf(tmp, "Clock: %s", showclock ? "on" : "off");
+        return tmp;
     case C_BOLD:
         sprintf(tmp, "Bold: %s", boldinv ? "inverted" : "plain");
         return tmp;
     case C_SCREEN:
-        sprintf(tmp, "Screen: %s", screeninv ? "colour monitor" : "LCD (PG 710)");
+        sprintf(tmp, "Screen: %s", screeninv ? "colour monitor" : "LCD (two-tone)");
         return tmp;
     case C_SELALL: return "Select all     Ctrl+A";
     case C_CUT:    return "Cut            Ctrl+X";
@@ -1386,13 +1465,18 @@ static int docmd(int cmd)
     case C_UNDO:   undo(); break;
     case C_REDO:   redo(); break;
     case C_SETTINGS: settings(); break;
+    case C_PRINT:  printtext(); break;
+    case C_CLOCK:
+        showclock ^= 1; savecfg();
+        sprintf(msg, "Clock %s", showclock ? "on" : "off");
+        break;
     case C_BOLD:
         boldinv ^= 1; savecfg();
         sprintf(msg, "Bold shown %s", boldinv ? "inverted" : "plain");
         break;
     case C_SCREEN:
         screeninv ^= 1; savecfg();
-        sprintf(msg, "Screen: %s", screeninv ? "colour monitor" : "LCD (PG 710)");
+        sprintf(msg, "Screen: %s", screeninv ? "colour monitor" : "LCD (two-tone)");
         break;
     case C_ABOUT:  splash(1); break;
     case C_THEME:                              /* black -> C64 -> white -> lined */
@@ -1502,6 +1586,11 @@ int main(int argc, char **argv)
                 msg[0] = 0;
             }
             if (numlock() != lastnum) statusbar();       /* NumLock changed */
+            if (showclock) {                               /* a new minute */
+                struct dostime_t t;
+                _dos_gettime(&t);
+                if (t.minute != lastmin) topbar();
+            }
         }
         k = getkey();
         shift = shiftheld();
@@ -1570,6 +1659,7 @@ int main(int argc, char **argv)
         case 20: docmd(C_SIZE);   break;          /* Ctrl+T */
         case 26: docmd(C_UNDO);   break;          /* Ctrl+Z */
         case 25: docmd(C_REDO);   break;          /* Ctrl+Y */
+        case 16: docmd(C_PRINT);  break;          /* Ctrl+P */
         case 17: if (docmd(C_QUIT)) goto out; break;   /* Ctrl+Q */
         default:
             if (k >= 32 && k < 256) {
