@@ -4,9 +4,13 @@ A small DOS writing room. Old on the outside, modern in its files: EmberWriter i
 
 Personal project, built for my own Siemens PG 710 (a 286 laptop with MS-DOS 6.22 and a two-tone LCD) and shared as-is under the MIT licence. Free to use, copy and change.
 
-Version: v0.9 (work in progress, heading for v1.0)
+Version: v1.0
 
 ![EmberWriter in the Paper look](docs/screenshots/paper.png)
+
+## Download
+
+Get **EMBER.EXE** from the [Releases page](https://github.com/harmonicworks/EmberWriter/releases) (or the zip with the README and licence), copy it to a floppy or the hard disk of your DOS machine, and type `EMBER`. There's nothing to install. The source code is in this repository and in every release, if you want to change or rebuild it.
 
 ## What you need
 
@@ -29,6 +33,7 @@ Settings are kept in `EMBER.CFG`, next to `EMBER.EXE`.
 ### Files
 
     Ctrl+S          save
+    Ctrl+Shift+S    save as
     Ctrl+O          open (file browser)
     Ctrl+N          new file
     Ctrl+P          print (plain text)
@@ -119,13 +124,25 @@ In Save as, type a name and press Enter, or use the arrows to walk to another fo
 
 ## Limits
 
-- One file holds up to about 60,000 characters (about 10,000 words). That's one DOS memory segment: plenty for a chapter, so use one file per chapter
-- Plain DOS characters: letters with accents and "curly" quotes from modern machines are not converted yet (planned as a setting)
+- One file holds up to about 60,000 characters (about 10,000 to 12,000 words, depending on the text). That's one DOS memory segment: plenty for a chapter, so use one file per chapter. At 90% a box warns you; when it's full, typing stops (nothing is lost) and a box says so
+- Plain DOS characters: letters with accents, curly quotes and emoji in files from modern machines show as odd symbols. They are kept as they are when you save, as long as you don't type or delete inside them
+- File names: use plain letters and numbers. A name with an accented letter (made on a modern machine) shows up in DOS but can't be opened
 - Undo works in steps: one typed word, one deleted character, or one paste, cut, Enter or replaced selection. The history is kept until you open or start another file
 - `**bold**` and `# headings` keep their Markdown marks on screen (or show inverted, see Settings); the file itself stays plain Markdown
 - Saving to a floppy takes a moment, and typing pauses while the drive works
 - The clock is the PC's own clock: on old machines with a flat clock battery, set it with the DOS commands `TIME` and `DATE`
 - Tabs in a file you open become four spaces
+
+## Tested with
+
+EmberWriter is made for simply writing, more like an AlphaSmart than a full word processor. What has been tried:
+
+- **Siemens PG 710** (286, MS-DOS 6.22, two-tone LCD): every version, by me, typing real text
+- **DOSBox-X**: scripted test runs before each version (typing, undo/redo, a nearly full floppy, printing to a file, the looks)
+- **Files back and forth with a Mac** on a USB floppy drive: long file names survive a save, folders work, Mac line endings open fine, the Mac's hidden `._` files do no harm
+- **Big files**: up to the limit, with the warnings, and typing stays quick (about 50 characters per second on a 286 in a 90% full file)
+
+Not tested: other languages and scripts (Greek, Cyrillic, Korean...), other DOS machines and screens (monochrome, Hercules), real printers, DOS versions before 6.22. Again: try it with a copy of your text first.
 
 ## Building
 

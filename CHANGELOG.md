@@ -2,6 +2,15 @@
 
 Every version was tested on the real Siemens PG 710 unless noted.
 
+## v1.0 (2026-11-29)
+- Much faster in big files: typing no longer makes the PC beep and lag (lines are only re-arranged when you pause; about 15 times faster per keystroke in a 90% full file on a 286), menus and the settings window no longer flicker
+- A box warns when the file is 90% full, and another when it's full (also when a paste doesn't fit)
+- Message boxes wait for Enter or Esc, so typing on can't make them flash by unseen
+- The disk-full box suggests Save as on another disk
+- Ctrl+Shift+S = Save as
+- A tab in an opened file becomes four spaces (was one)
+- README: download, "Tested with", plain file names
+
 ## v0.9 (2026-11-29)
 - Checks the free space before saving; on a full disk it says how much is needed and leaves the old file untouched
 - "Saving..." in the bottom bar while the drive works

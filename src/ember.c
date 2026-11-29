@@ -19,7 +19,7 @@
 #include <direct.h>
 #include <io.h>
 
-#define VERSION   "v0.9"
+#define VERSION   "v1.0"
 #define BUFMAX    60000u        /* one DOS memory segment, ~10,000 words */
 #define MAXLINES  6000
 #define TOPROW    2
@@ -65,6 +65,11 @@ static int  boldinv = 0;          /* 1 = **bold** and # headings shown inverted 
 static int  screeninv = 0;        /* 1 = colour monitor: swap ink and blank */
 static int  showclock = 0;        /* 1 = time in the top bar */
 static int  lastmin = -1;         /* minute shown, to refresh the clock */
+/* speed in big files: "edits" counts changes to the text; the line layout
+   and the word count are only redone when it moved on */
+static unsigned edits = 0, layedits = 0xFFFFu, wcedits = 0xFFFFu, wccur = 0xFFFFu;
+static int  warned90 = 0, fullwarned = 0;   /* "getting full" / "full" box shown */
+static unsigned short scrsave[2000];        /* screen behind a menu */
 static unsigned long lastsave = 0;
 static char cfgpath[80] = "EMBER.CFG";
 static int  dirty = 0;
@@ -221,7 +226,7 @@ static void clearscreen(unsigned char at)
      # ...    comment
    At the end of the script it answers Ctrl+Q / N until the program quits. */
 static FILE *ksf = 0;
-static char  kline[128];
+static char  kline[256];
 static int   kpos = -1, kshift = 0, kend = 0;
 static void  render(void);
 
@@ -254,7 +259,8 @@ static int keywaiting(void)
 {
     union REGPACK rp;
 #ifdef KEYSCRIPT
-    if (ksf) return 1;
+    /* like real fast typing: "keys waiting" while a T line still has text */
+    if (ksf) return kpos >= 0 && kline[kpos] && kline[kpos] != '\n' && kline[kpos] != '\r';
 #endif
     memset(&rp, 0, sizeof rp);
     rp.h.ah = 1;
@@ -385,15 +391,12 @@ static unsigned selend(void)   { return anchor < cur ? cur : anchor; }
 
 /* ---------------- drawing ---------------- */
 
-static void drawline(int i, int row)
+/* bold: inside **...** at the start of this line; head: a # paragraph */
+static void drawline(int i, int row, int bold, int head)
 {
-    unsigned p = ls[i], j, s0 = 0, s1 = 0;
-    int bold = 0, head, col = margin, sel = hassel();
+    unsigned j, s0 = 0, s1 = 0;
+    int col = margin, sel = hassel();
     if (sel) { s0 = selstart(); s1 = selend(); }
-    while (p > 0 && buf[p - 1] != '\n') p--;          /* paragraph start */
-    head = p < len && buf[p] == '#';
-    for (j = p; j < ls[i]; j++)                         /* bold state so far */
-        if (buf[j] == '*' && j + 1 < len && buf[j + 1] == '*') { bold ^= 1; j++; }
     for (j = ls[i]; j < le[i]; j++) {
         unsigned char c = (unsigned char)buf[j];
         unsigned char at;
@@ -478,7 +481,8 @@ static void statusbar(void)
 
 static void render(void)
 {
-    int r, c;
+    int r, c, bold = 0;
+    unsigned sp = 0, ps = 0;
     loadattrs();
     {
         unsigned short m = (unsigned short)((aMargin << 8) | looks[theme].mchar);
@@ -499,9 +503,25 @@ static void render(void)
         put(1, cols - margin, 0xBF, aGauge);
         for (r = 2; r < 24; r++) put(r, cols - margin + 1, 0xB0, aGauge);
     }
-    for (r = 0; r < VIEW && top + r < nlines; r++)
-        drawline(top + r, TOPROW + r);
-    words = countwords();
+    /* one scan from the start of the top paragraph, carried down the screen */
+    if (nlines) {
+        ps = ls[top];
+        while (ps > 0 && buf[ps - 1] != '\n') ps--;
+        sp = ps;
+    }
+    for (r = 0; r < VIEW && top + r < nlines; r++) {
+        unsigned target = ls[top + r];
+        while (sp < target) {
+            if (buf[sp] == '\n') { bold = 0; ps = sp + 1; }
+            else if (buf[sp] == '*' && sp + 1 < len && buf[sp + 1] == '*') { bold ^= 1; sp++; }
+            sp++;
+        }
+        drawline(top + r, TOPROW + r, bold, ps < len && buf[ps] == '#');
+    }
+    if (wcedits != edits || wccur != cur) {      /* count only after a change */
+        words = countwords();
+        wcedits = edits; wccur = cur;
+    }
     topbar();
     statusbar();
     cursor(TOPROW + curline - top, margin + curcol, 1);
@@ -535,9 +555,9 @@ static void help(void)
         "",
         "Ctrl+S  save  Ctrl+O  open",
         "Ctrl+N  new   Ctrl+Q  quit",
+        "Ctrl+Shift+S  save as",
         "Ctrl+P  print",
         "F10, Alt+F/E/H  menus",
-        "",
         "Select text:",
         " Shift+arrows, or",
         " F3, arrows, F3  (mark)",
@@ -636,23 +656,24 @@ static void drawbox(int x, int y, int w, int h, unsigned char at, const char *ti
     if (title) puts_at(y, x + 2, title, at);
 }
 
-/* a message box in the middle of the screen; hint on its last line */
-static void msgbox(const char *l1, const char *l2, const char *hint)
+/* a message box in the middle of the screen; l3 may be 0; hint on the last line */
+static void msgbox(const char *l1, const char *l2, const char *l3, const char *hint)
 {
     int w = cols == 80 ? 48 : 36, x = (cols - w) / 2, y = 8;
     loadattrs();
     cursor(0, 0, 0);
-    drawbox(x, y, w, 7, aBar, 0);
+    drawbox(x, y, w, l3 ? 8 : 7, aBar, 0);
     puts_at(y + 2, x + 3, l1, aBar);
     puts_at(y + 3, x + 3, l2, aBar);
-    puts_at(y + 4, x + 3, hint, aBar);
+    if (l3) puts_at(y + 4, x + 3, l3, aBar);
+    puts_at(y + (l3 ? 5 : 4), x + 3, hint, aBar);
 }
 
 /* a question in a box; returns 'y', 'n' or 0 (Esc = back) */
 static int ask(const char *l1, const char *l2)
 {
     int k;
-    msgbox(l1, l2, cols == 80 ? "Y = yes   N = no   Esc = back" : "Y yes  N no  Esc back");
+    msgbox(l1, l2, 0, cols == 80 ? "Y = yes   N = no   Esc = back" : "Y yes  N no  Esc back");
     for (;;) {
         k = getkey();
         if (k == 27) return 0;
@@ -661,11 +682,24 @@ static int ask(const char *l1, const char *l2)
     }
 }
 
-/* something went wrong: say so in a box until a key is pressed */
+/* something to know: a box that stays until Enter or Esc, so typing on
+   can't make it flash by unseen (keys typed meanwhile are ignored) */
+static void waitenter(void)
+{
+    int k;
+    do k = getkey(); while (k != 13 && k != 27);
+}
+
 static void notebox(const char *l1, const char *l2)
 {
-    msgbox(l1, l2, "Press any key");
-    getkey();
+    msgbox(l1, l2, 0, "Press Enter");
+    waitenter();
+}
+
+static void notebox3(const char *l1, const char *l2, const char *l3)
+{
+    msgbox(l1, l2, l3, "Press Enter");
+    waitenter();
 }
 
 /* make an 8.3 name; add the default extension if there is none */
@@ -983,7 +1017,7 @@ static int writefile(void)
                 char l2[40];
                 sprintf(l2, "%luK needed, %luK free", (need + 1023) / 1024,
                         (unsigned long)df.avail_clusters * cl / 1024);
-                notebox("Not enough space on this disk.", l2);
+                notebox3("Not enough space on this disk.", l2, "Try Save as on another disk.");
                 return 0;
             }
         }
@@ -1081,18 +1115,22 @@ static void loadfile(const char *path, int cancreate)
     if (!f) {
         if (!cancreate) { notebox("Could not open this file:", basename(nm)); return; }
         strcpy(fpath, nm); strcpy(fname, basename(nm));
-        len = cur = 0; top = 0; dirty = 0; anchor = NOSEL; startwords = 0; UL.top = RL.top = 0;
+        len = cur = 0; top = 0; dirty = 0; anchor = NOSEL; startwords = 0; UL.top = RL.top = 0; edits++; warned90 = fullwarned = 0;
         sprintf(msg, "New file %s", fname);
         return;
     }
     while ((c = fgetc(f)) != EOF) {
         if (c == '\r') continue;
         if (c == 0x1A) break;
-        if (c == '\t') c = ' ';
+        if (c == '\t') {                       /* a tab becomes four spaces */
+            int t;
+            for (t = 0; t < 3 && n < BUFMAX - 2; t++) buf[n++] = ' ';
+            c = ' ';
+        }
         if (n >= BUFMAX - 1) {
             fclose(f);
             /* the old text was overwritten while reading: start clean */
-            len = cur = 0; top = 0; dirty = 0; fname[0] = 0; fpath[0] = 0; anchor = NOSEL; startwords = 0; UL.top = RL.top = 0;
+            len = cur = 0; top = 0; dirty = 0; fname[0] = 0; fpath[0] = 0; anchor = NOSEL; startwords = 0; UL.top = RL.top = 0; edits++; warned90 = fullwarned = 0;
             notebox("File too big for EmberWriter", "(max about 10,000 words)");
             return;
         }
@@ -1100,7 +1138,7 @@ static void loadfile(const char *path, int cancreate)
     }
     fclose(f);
     strcpy(fpath, nm); strcpy(fname, basename(nm));
-    len = n; cur = 0; top = 0; dirty = 0; anchor = NOSEL; UL.top = RL.top = 0;
+    len = n; cur = 0; top = 0; dirty = 0; anchor = NOSEL; UL.top = RL.top = 0; edits++; warned90 = fullwarned = 0;
     startwords = countwords();
     lastsave = ticks();
     sprintf(msg, "Opened %s", fpath);
@@ -1126,6 +1164,7 @@ static int doins(unsigned pos, const char far *t, unsigned n)
     _fmemmove(buf + pos + n, buf + pos, len - pos);
     _fmemcpy(buf + pos, t, n);
     len += n;
+    edits++;
     return 1;
 }
 
@@ -1133,6 +1172,7 @@ static void dodel(unsigned pos, unsigned n)
 {
     _fmemmove(buf + pos, buf + pos + n, len - pos - n);
     len -= n;
+    edits++;
 }
 
 /* history record: [size][text][pos][n][step][ins]; "ins" records carry the
@@ -1235,11 +1275,27 @@ static void delsel(void)
     cur = a; anchor = NOSEL; dirty = 1;
 }
 
+/* lines and cursor position up to date (only redone after a change) */
+static void relayout(void)
+{
+    if (layedits != edits) { layout(); layedits = edits; }
+    locate();
+}
+
 static int insertn(const char far *t, unsigned n)
 {
     if (hassel()) delsel();
     anchor = NOSEL;
-    if (n > BUFMAX - 1 - len) { strcpy(msg, "File is full - start a new file"); return 0; }
+    if (n > BUFMAX - 1 - len) {
+        if (!fullwarned) {
+            fullwarned = 1;
+            relayout();
+            render();
+            notebox(n > 1 ? "That doesn't fit: the file is full." : "This file is full.",
+                    "Save it, then start a new one.");
+        } else strcpy(msg, "File is full - start a new file");
+        return 0;
+    }
     edins(cur, t, n);
     cur += n; dirty = 1;
     return 1;
@@ -1314,7 +1370,7 @@ static const char *itemlabel(int cmd, char *tmp)
     case C_NEW:    return "New            Ctrl+N";
     case C_OPEN:   return "Open...        Ctrl+O";
     case C_SAVE:   return "Save           Ctrl+S";
-    case C_SAVEAS: return "Save as...";
+    case C_SAVEAS: return "Save as...  Ctrl+Shift+S";
     case C_QUIT:   return "Quit           Ctrl+Q";
     case C_UNDO:   return "Undo           Ctrl+Z";
     case C_REDO:   return "Redo           Ctrl+Y";
@@ -1369,9 +1425,11 @@ static int menu(int m)
 {
     int sel = 0, n, i, k, x, w = 28, r, c;
     char tmp[40];
+    render();
+    _fmemcpy((void far *)scrsave, vid, cols * 50);
     for (;;) {
         for (n = 0; n < 9 && menucmds[m][n]; n++) ;
-        render();
+        _fmemcpy(vid, (void far *)scrsave, cols * 50);  /* the page as it was */
         cursor(0, 0, 0);
         puts_at(0, menux(m) - 1, " ", aPage);
         puts_at(0, puts_at(0, menux(m), menutitle[m], aPage), " ", aPage);
@@ -1403,8 +1461,10 @@ static void settings(void)
     int sel = 0, n, i, k, w, x, y, h, c;
     char tmp[40];
     for (n = 0; setcmds[n]; n++) ;
+    render();
+    _fmemcpy((void far *)scrsave, vid, cols * 50);
     for (;;) {
-        render();
+        _fmemcpy(vid, (void far *)scrsave, cols * 50);  /* the page as it was */
         w = cols == 80 ? 40 : 34; h = n + 5;
         x = (cols - w) / 2; y = (25 - h) / 2;
         cursor(0, 0, 0);
@@ -1419,7 +1479,12 @@ static void settings(void)
         if (k == 27 || k == K_ALTS) return;
         if (k == K_UP)   sel = (sel + n - 1) % n;
         if (k == K_DOWN) sel = (sel + 1) % n;
-        if (k == 13 || k == ' ' || k == K_LEFT || k == K_RIGHT) { docmd(setcmds[sel]); msg[0] = 0; }
+        if (k == 13 || k == ' ' || k == K_LEFT || k == K_RIGHT) {
+            docmd(setcmds[sel]); msg[0] = 0;
+            relayout();                            /* look or size may have changed */
+            render();
+            _fmemcpy((void far *)scrsave, vid, cols * 50);
+        }
     }
 }
 
@@ -1434,7 +1499,7 @@ static int docmd(int cmd)
     case C_NEW:
         if (checksave()) {
             len = cur = 0; top = 0; dirty = 0; fname[0] = 0; fpath[0] = 0;
-            startwords = 0; anchor = NOSEL; UL.top = RL.top = 0;
+            startwords = 0; anchor = NOSEL; UL.top = RL.top = 0; edits++; warned90 = fullwarned = 0;
             strcpy(msg, "New file");
         }
         break;
@@ -1486,7 +1551,7 @@ static int docmd(int cmd)
         break;
     case C_SIZE:
         if (mono) strcpy(msg, "Only one text size on this screen");
-        else { big ^= 1; setscreen(); savecfg(); }
+        else { big ^= 1; setscreen(); savecfg(); edits++; }
         break;
     case C_FORMAT:
         txt ^= 1; savecfg();
@@ -1566,15 +1631,14 @@ int main(int argc, char **argv)
     if (argc > 1) loadfile(argv[1], 1);
 
     for (;;) {
-        layout();
-        locate();
-#ifdef KEYSCRIPT
-        if (ksf) { render(); msg[0] = 0; } else
-#endif
         if (!keywaiting()) {          /* catch up with fast typing first */
+            relayout();
             render();
             msg[0] = 0;
         }
+#ifdef KEYSCRIPT
+        if (!ksf)                      /* scripted runs never sit idle */
+#endif
         while (!keywaiting()) {        /* idle: autosave when it's time */
             unsigned long now = ticks();
             if (now < lastsave) lastsave = now;              /* midnight */
@@ -1594,6 +1658,9 @@ int main(int argc, char **argv)
         }
         k = getkey();
         shift = shiftheld();
+        /* plain typing and deleting only need the cursor position; anything
+           else (moving, menus, Enter...) needs the lines up to date */
+        if (!((k >= 32 && k < 256) || k == 8 || k == 9 || k == K_DEL)) relayout();
         if (k != K_UP && k != K_DOWN && k != K_PGUP && k != K_PGDN) prefcol = -1;
 
         moving = (k == K_LEFT || k == K_RIGHT || k == K_UP || k == K_DOWN ||
@@ -1652,7 +1719,7 @@ int main(int argc, char **argv)
         case 3:  docmd(C_COPY);   break;          /* Ctrl+C */
         case 24: docmd(C_CUT);    break;          /* Ctrl+X */
         case 22: docmd(C_PASTE);  break;          /* Ctrl+V */
-        case 19: docmd(C_SAVE);   break;          /* Ctrl+S */
+        case 19: docmd(shift ? C_SAVEAS : C_SAVE); break;   /* Ctrl+S, Ctrl+Shift+S */
         case 15: docmd(C_OPEN);   break;          /* Ctrl+O */
         case 14: docmd(C_NEW);    break;          /* Ctrl+N */
         case 12: docmd(C_THEME);  break;          /* Ctrl+L */
@@ -1666,6 +1733,15 @@ int main(int argc, char **argv)
                 beginedit(hassel() ? E_BIG : E_TYPE, (char)k);
                 insert((char)k);
             }
+        }
+        /* a warning when the file gets full, once (again after it shrank) */
+        if (len < (BUFMAX / 20) * 17) warned90 = 0;
+        if (len < BUFMAX - 500) fullwarned = 0;
+        if (!warned90 && len > (BUFMAX / 10) * 9) {
+            warned90 = 1;
+            relayout();
+            render();
+            notebox("This file is 90% full.", "Start a new file soon.");
         }
         /* undo groups: keep grouping only while edits follow each other */
         ulastcur = justedited ? cur : 0xFFFFu;
