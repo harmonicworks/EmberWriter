@@ -1,0 +1,10 @@
+# build output (EMBER.EXE goes into GitHub releases, not the repo)
+*.o
+*.obj
+*.exe
+*.EXE
+*.err
+# test runs
+*.BIN
+KEYS.TXT
+EMBER.CFG

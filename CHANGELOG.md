@@ -1,0 +1,38 @@
+# Changelog
+
+Every version was tested on the real Siemens PG 710 unless noted.
+
+## v0.8 (2026-11-29)
+- Six looks built for two-tone LCDs (Ctrl+L): Paper (default, with side lines, top edge and a light shadow), Blank, Soft, Lines, Ink, C64
+- Settings window in the middle of the screen (Alt+S or File > Settings); the top bar is now File, Edit, Help
+- Screen setting: LCD or colour monitor (a monitor shows ink and blank the other way round)
+- Bold shown plain by default (the `**` stays visible), inverted as an option
+- Questions and problems in a box in the middle of the screen
+- Undo/redo history (Ctrl+Z / Ctrl+Y): one word, one character or one paste/cut/Enter per step
+- First version tested in DOSBox-X with a scripted test build before going to the real machine
+
+## v0.7
+- Undo (one step), NUM sign when NumLock is on, file name with `*` when unsaved and "% full" in the top bar, page numbers (250 words per page) in the bottom bar
+- Help menu (Keys, About); Save as asks for the name at the top
+
+## v0.6
+- Ctrl+S no longer gets caught by DOS's own "pause" key (BREAK is switched off while EmberWriter runs)
+- Thin page-edge lines; block cursor as default
+
+## v0.5
+- No more blinking on real CGA: background colours 0-7 only
+- Shift+arrows work on keyboards whose arrows are the number pad
+- F3 mark selection, two-page F1 help, choice of cursor
+
+## v0.4
+- File browser for Open and Save as (folders, drives, sizes), writing folder, autosave
+- Clear message for an empty floppy drive instead of "Abort, Retry, Fail?"
+
+## v0.3
+- Selection, cut/copy/paste, menus, settings file, a "room left" gauge
+
+## v0.2
+- The first real editor: typing with word wrap, save/open .md, word count, `**bold**` and `# heading` highlighting (tested in DOSBox-X)
+
+## v0.1
+- A look-only mockup in assembly (`src/mockup/`)
